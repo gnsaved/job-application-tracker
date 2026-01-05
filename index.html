@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Job Application Tracker (Offline)</title>
+  <meta name="description" content="Offline-first job application tracker built with Vanilla JS. Pipeline board, reminders, export/import." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">JAT</div>
+      <div>
+        <h1>Job Application Tracker</h1>
+        <p class="muted">Offline-first • LocalStorage • Export/Import</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <button class="btn btn-ghost" id="themeToggle" type="button" aria-label="Toggle theme">
+        <span class="icon" aria-hidden="true">◐</span>
+        <span class="hide-sm">Theme</span>
+      </button>
+
+      <button class="btn" id="openAdd" type="button">
+        <span class="icon" aria-hidden="true">＋</span>
+        Add application
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="controls" aria-label="Controls">
+      <div class="control">
+        <label for="q">Search</label>
+        <input id="q" type="search" placeholder="Company, role, notes…" autocomplete="off" />
+      </div>
+
+      <div class="control">
+        <label for="statusFilter">Status</label>
+        <select id="statusFilter">
+          <option value="all">All</option>
+        </select>
+      </div>
+
+      <div class="control">
+        <label for="sortBy">Sort</label>
+        <select id="sortBy">
+          <option value="updated_desc">Recently updated</option>
+          <option value="applied_desc">Applied date (newest)</option>
+          <option value="applied_asc">Applied date (oldest)</option>
+          <option value="company_asc">Company (A–Z)</option>
+        </select>
+      </div>
+
+      <div class="control control-row">
+        <div class="chip" id="dueOnlyWrap" title="Show only applications where follow-up is due">
+          <input id="dueOnly" type="checkbox" />
+          <label for="dueOnly">Follow-up due</label>
+        </div>
+
+        <div class="spacer"></div>
+
+        <div class="btn-row">
+          <button class="btn btn-ghost" id="exportJson" type="button">Export JSON</button>
+          <button class="btn btn-ghost" id="exportCsv" type="button">Export CSV</button>
+
+          <label class="btn btn-ghost file-btn" for="importFile">
+            Import
+            <input id="importFile" type="file" accept="application/json" hidden />
+          </label>
+
+          <button class="btn btn-danger btn-ghost" id="clearAll" type="button" title="Clears everything stored locally">
+            Clear
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="Stats">
+      <div class="stat">
+        <div class="stat-label">Total</div>
+        <div class="stat-value" id="statTotal">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Applied</div>
+        <div class="stat-value" id="statApplied">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Interview</div>
+        <div class="stat-value" id="statInterview">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Offer</div>
+        <div class="stat-value" id="statOffer">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Rejected</div>
+        <div class="stat-value" id="statRejected">0</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Follow-up due</div>
+        <div class="stat-value" id="statDue">0</div>
+      </div>
+    </section>
+
+    <section class="board-wrap" aria-label="Application board">
+      <div class="board-help">
+        <span class="pill">Tip</span>
+        Drag cards between columns (desktop). On mobile, use the status dropdown on a card.
+      </div>
+
+      <div class="board" id="board" role="region" aria-label="Pipeline board"></div>
+    </section>
+  </main>
+
+  <!-- Modal -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <h2 id="modalTitle">Add application</h2>
+        <button class="icon-btn" id="closeModal" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <form id="appForm" class="modal-body">
+        <input type="hidden" id="appId" />
+
+        <div class="grid2">
+          <div class="control">
+            <label for="company">Company <span class="req">*</span></label>
+            <input id="company" type="text" placeholder="e.g., Acme GmbH" required maxlength="120" />
+          </div>
+
+          <div class="control">
+            <label for="role">Role <span class="req">*</span></label>
+            <input id="role" type="text" placeholder="e.g., Frontend Developer" required maxlength="120" />
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div class="control">
+            <label for="status">Status</label>
+            <select id="status"></select>
+          </div>
+
+          <div class="control">
+            <label for="appliedDate">Applied date</label>
+            <input id="appliedDate" type="date" />
+          </div>
+        </div>
+
+        <div class="control">
+          <label for="link">Job link</label>
+          <input id="link" type="url" placeholder="https://…" inputmode="url" />
+          <p class="hint">Optional. Use the posting link or company careers page.</p>
+        </div>
+
+        <div class="grid2">
+          <div class="control">
+            <label for="followUpDays">Follow-up in (days)</label>
+            <input id="followUpDays" type="number" min="0" max="365" step="1" placeholder="7" />
+            <p class="hint">If set, a “follow-up due” badge appears when the date is reached.</p>
+          </div>
+
+          <div class="control">
+            <label for="contact">Contact</label>
+            <input id="contact" type="text" placeholder="Recruiter name / email (optional)" maxlength="120" />
+          </div>
+        </div>
+
+        <div class="control">
+          <label for="notes">Notes</label>
+          <textarea id="notes" rows="5" placeholder="Interview prep, salary range, what to follow up on…" maxlength="2000"></textarea>
+        </div>
+
+        <div class="modal-foot">
+          <button class="btn btn-ghost" id="cancelBtn" type="button">Cancel</button>
+          <button class="btn" id="saveBtn" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <span class="muted">Data stays in your browser (LocalStorage). Use Export to back up.</span>
+  </footer>
+
+  <script src="./app.js"></script>
+</body>
+</html>
