@@ -13,6 +13,13 @@
  * 2) White UI default theme (light).
  * 3) Demo/sample data auto-seeds only once when storage is empty (good for screenshots).
  * 4) Clear button wipes data + demo-seeded flag so users can start fresh.
+ *
+ * EXTRA HARDENING:
+ * A) uid() won't crash if crypto is missing.
+ * B) saveApps() handles LocalStorage failures gracefully.
+ * C) Applied badge handles future dates cleanly.
+ * D) Modal open state is tracked (no reliance on style.display) + restores focus on close.
+ * E) Import merge avoids duplicates when ids are missing (uses fallback key).
  */
 
 const STORAGE_KEY = "jat_v1_apps";
@@ -20,9 +27,9 @@ const THEME_KEY = "jat_v1_theme";
 const DEMO_SEED_KEY = "jat_v1_seeded_demo";
 
 const STATUSES = [
-  { key: "applied",  label: "Applied" },
+  { key: "applied", label: "Applied" },
   { key: "interview", label: "Interview" },
-  { key: "offer",    label: "Offer" },
+  { key: "offer", label: "Offer" },
   { key: "rejected", label: "Rejected" },
   { key: "archived", label: "Archived" },
 ];
@@ -70,6 +77,9 @@ const clearAllEl = document.getElementById("clearAll");
 let apps = loadApps();
 let dragId = null;
 
+let isModalShown = false;
+let lastFocusEl = null;
+
 // --------- Init ----------
 initTheme();
 hydrateSelects();
@@ -84,79 +94,87 @@ maybeSeedDemoData();
 render();
 
 // --------- Helpers ----------
-function nowISO(){
+function nowISO() {
   return new Date().toISOString();
 }
 
-function todayYMD(){
+function todayYMD() {
   const d = new Date();
   const yyyy = d.getFullYear();
-  const mm = String(d.getMonth()+1).padStart(2,"0");
-  const dd = String(d.getDate()).padStart(2,"0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function ymdDaysAgo(daysAgo){
+function ymdDaysAgo(daysAgo) {
   const d = new Date();
   d.setDate(d.getDate() - daysAgo);
   const yyyy = d.getFullYear();
-  const mm = String(d.getMonth()+1).padStart(2,"0");
-  const dd = String(d.getDate()).padStart(2,"0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function parseYMD(ymd){
+function parseYMD(ymd) {
   if (!ymd) return null;
-  const [y,m,d] = ymd.split("-").map(Number);
+  const [y, m, d] = ymd.split("-").map(Number);
   if (!y || !m || !d) return null;
-  return new Date(y, m-1, d);
+  return new Date(y, m - 1, d);
 }
 
-function daysBetween(a, b){
+function daysBetween(a, b) {
   const ms = 24 * 60 * 60 * 1000;
   const da = new Date(a.getFullYear(), a.getMonth(), a.getDate());
   const db = new Date(b.getFullYear(), b.getMonth(), b.getDate());
   return Math.floor((db - da) / ms);
 }
 
-function addDays(date, days){
+function addDays(date, days) {
   const d = new Date(date);
   d.setDate(d.getDate() + days);
   return d;
 }
 
-function safeURL(url){
-  try{
+function safeURL(url) {
+  try {
     if (!url) return "";
     const u = new URL(url);
     return u.toString();
-  }catch(_){
+  } catch (_) {
     return "";
   }
 }
 
-function uid(){
-  if (crypto && crypto.randomUUID) return crypto.randomUUID();
+function uid() {
+  // Avoid ReferenceError in environments where crypto isn't defined
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
   return "id_" + Math.random().toString(16).slice(2) + "_" + Date.now().toString(16);
 }
 
-function loadApps(){
-  try{
+function loadApps() {
+  try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(Boolean);
-  }catch(_){
+  } catch (_) {
     return [];
   }
 }
 
-function saveApps(){
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(apps));
+function saveApps() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(apps));
+  } catch (err) {
+    console.error("Failed to save apps:", err);
+    alert("Could not save changes (storage might be full or blocked). Try Export JSON as backup.");
+  }
 }
 
-function isFollowUpDue(app){
+function isFollowUpDue(app) {
   if (!app.followUpDays || app.followUpDays <= 0) return false;
   if (app.status === "rejected" || app.status === "archived" || app.status === "offer") return false;
 
@@ -166,7 +184,7 @@ function isFollowUpDue(app){
   return today >= dueDate;
 }
 
-function followUpDueText(app){
+function followUpDueText(app) {
   const applied = parseYMD(app.appliedDate);
   if (!applied || !app.followUpDays || app.followUpDays <= 0) return "";
   const due = addDays(applied, Number(app.followUpDays));
@@ -177,46 +195,45 @@ function followUpDueText(app){
   return `Follow-up overdue ${diff}d`;
 }
 
-function normalizeForSearch(s){
+function normalizeForSearch(s) {
   return String(s || "").toLowerCase().trim();
 }
 
-function filteredApps(){
+function filteredApps() {
   const q = normalizeForSearch(qEl.value);
   const st = statusFilterEl.value;
   const dueOnly = dueOnlyEl.checked;
 
   let out = [...apps];
 
-  if (st && st !== "all"){
-    out = out.filter(a => a.status === st);
+  if (st && st !== "all") {
+    out = out.filter((a) => a.status === st);
   }
 
-  if (q){
-    out = out.filter(a => {
-      const hay = [a.company, a.role, a.notes, a.contact, a.link]
-        .map(normalizeForSearch).join(" ");
+  if (q) {
+    out = out.filter((a) => {
+      const hay = [a.company, a.role, a.notes, a.contact, a.link].map(normalizeForSearch).join(" ");
       return hay.includes(q);
     });
   }
 
-  if (dueOnly){
+  if (dueOnly) {
     out = out.filter(isFollowUpDue);
   }
 
   const sortBy = sortByEl.value;
-  out.sort((a,b) => {
-    if (sortBy === "updated_desc"){
-      return String(b.updatedAt||"").localeCompare(String(a.updatedAt||""));
+  out.sort((a, b) => {
+    if (sortBy === "updated_desc") {
+      return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
     }
-    if (sortBy === "applied_desc"){
-      return String(b.appliedDate||"").localeCompare(String(a.appliedDate||""));
+    if (sortBy === "applied_desc") {
+      return String(b.appliedDate || "").localeCompare(String(a.appliedDate || ""));
     }
-    if (sortBy === "applied_asc"){
-      return String(a.appliedDate||"").localeCompare(String(b.appliedDate||""));
+    if (sortBy === "applied_asc") {
+      return String(a.appliedDate || "").localeCompare(String(b.appliedDate || ""));
     }
-    if (sortBy === "company_asc"){
-      return String(a.company||"").localeCompare(String(b.company||""));
+    if (sortBy === "company_asc") {
+      return String(a.company || "").localeCompare(String(b.company || ""));
     }
     return 0;
   });
@@ -224,15 +241,15 @@ function filteredApps(){
   return out;
 }
 
-function countsByStatus(items){
-  const map = Object.fromEntries(STATUSES.map(s => [s.key, 0]));
-  for (const it of items){
+function countsByStatus(items) {
+  const map = Object.fromEntries(STATUSES.map((s) => [s.key, 0]));
+  for (const it of items) {
     if (map[it.status] !== undefined) map[it.status] += 1;
   }
   return map;
 }
 
-function updateStats(){
+function updateStats() {
   const all = apps;
   const counts = countsByStatus(all);
   const dueCount = all.filter(isFollowUpDue).length;
@@ -246,7 +263,7 @@ function updateStats(){
 }
 
 // --------- Demo Seed ----------
-function maybeSeedDemoData(){
+function maybeSeedDemoData() {
   // Only seed if empty and we haven't seeded before
   if (apps.length > 0) return;
   if (localStorage.getItem(DEMO_SEED_KEY) === "1") return;
@@ -256,7 +273,7 @@ function maybeSeedDemoData(){
   localStorage.setItem(DEMO_SEED_KEY, "1");
 }
 
-function buildDemoData(){
+function buildDemoData() {
   // Real-looking sample entries (generic + safe)
   const base = nowISO();
 
@@ -271,7 +288,8 @@ function buildDemoData(){
       followUpDays: 7,
       contact: "Talent Team",
       notes: "Tailored CV for product UI work. Emphasized dashboards + accessibility.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -283,7 +301,8 @@ function buildDemoData(){
       followUpDays: 5,
       contact: "M. Okoye (Recruiter)",
       notes: "Interview scheduled. Prep: SDLC, stakeholder updates, risk register examples.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -295,7 +314,8 @@ function buildDemoData(){
       followUpDays: 7,
       contact: "",
       notes: "Need to highlight payments integrations + secure auth patterns.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -307,7 +327,8 @@ function buildDemoData(){
       followUpDays: 0,
       contact: "",
       notes: "Rejection received. Keep in pipeline for future openings.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -319,7 +340,8 @@ function buildDemoData(){
       followUpDays: 4,
       contact: "Programme Lead",
       notes: "Discuss scope: landing refresh, form spam protection, performance checklist.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -331,7 +353,8 @@ function buildDemoData(){
       followUpDays: 6,
       contact: "",
       notes: "Shared GitHub: kanban + calculators + this tracker.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -343,7 +366,8 @@ function buildDemoData(){
       followUpDays: 0,
       contact: "",
       notes: "Archived (role paused).",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -355,7 +379,8 @@ function buildDemoData(){
       followUpDays: 0,
       contact: "HR Desk",
       notes: "Offer received. Reviewing timeline + responsibilities and asking for details.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -367,7 +392,8 @@ function buildDemoData(){
       followUpDays: 0,
       contact: "",
       notes: "No match this round. Follow company for future roles.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -379,7 +405,8 @@ function buildDemoData(){
       followUpDays: 3,
       contact: "Operations",
       notes: "Prep: reporting cadence, meeting minutes structure, rollout checklist.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -391,7 +418,8 @@ function buildDemoData(){
       followUpDays: 7,
       contact: "",
       notes: "Mentioned API design + billing routes + clean error handling.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
     {
       id: uid(),
@@ -403,29 +431,30 @@ function buildDemoData(){
       followUpDays: 0,
       contact: "",
       notes: "Rejected. Update portfolio screenshots for stronger first impression.",
-      createdAt: base, updatedAt: base
+      createdAt: base,
+      updatedAt: base,
     },
   ];
 
   // Put newest first (like a real tracker)
-  demo.sort((a,b) => String(b.appliedDate).localeCompare(String(a.appliedDate)));
+  demo.sort((a, b) => String(b.appliedDate).localeCompare(String(a.appliedDate)));
   return demo;
 }
 
 // --------- Render ----------
-function render(){
+function render() {
   updateStats();
 
   const items = filteredApps();
 
-  const grouped = Object.fromEntries(STATUSES.map(s => [s.key, []]));
-  for (const app of items){
+  const grouped = Object.fromEntries(STATUSES.map((s) => [s.key, []]));
+  for (const app of items) {
     (grouped[app.status] || grouped.applied).push(app);
   }
 
   boardEl.innerHTML = "";
 
-  for (const st of STATUSES){
+  for (const st of STATUSES) {
     const col = document.createElement("div");
     col.className = "column";
     col.dataset.status = st.key;
@@ -461,7 +490,7 @@ function render(){
       dragId = null;
     });
 
-    for (const app of grouped[st.key] || []){
+    for (const app of grouped[st.key] || []) {
       zone.appendChild(renderCard(app));
     }
 
@@ -471,7 +500,7 @@ function render(){
   }
 }
 
-function renderCard(app){
+function renderCard(app) {
   const card = document.createElement("article");
   card.className = "card";
   card.draggable = true;
@@ -527,7 +556,7 @@ function renderCard(app){
   delBtn.addEventListener("click", () => {
     const ok = confirm(`Delete "${app.company}" – "${app.role}"?`);
     if (!ok) return;
-    apps = apps.filter(a => a.id !== app.id);
+    apps = apps.filter((a) => a.id !== app.id);
     saveApps();
     render();
   });
@@ -543,22 +572,27 @@ function renderCard(app){
   badges.className = "badges";
 
   const applied = parseYMD(app.appliedDate);
-  if (applied){
+  if (applied) {
     const diff = daysBetween(applied, parseYMD(todayYMD()));
     const b = document.createElement("span");
     b.className = "badge";
-    b.textContent = `Applied ${diff}d ago`;
+
+    // Handles future dates gracefully
+    if (diff < 0) b.textContent = `Applies in ${Math.abs(diff)}d`;
+    else if (diff === 0) b.textContent = "Applied today";
+    else b.textContent = `Applied ${diff}d ago`;
+
     badges.appendChild(b);
   }
 
-  if (app.contact){
+  if (app.contact) {
     const b = document.createElement("span");
     b.className = "badge";
     b.textContent = app.contact;
     badges.appendChild(b);
   }
 
-  if (app.followUpDays && app.followUpDays > 0){
+  if (app.followUpDays && app.followUpDays > 0) {
     const b = document.createElement("span");
     const due = isFollowUpDue(app);
     b.className = "badge" + (due ? " due" : "");
@@ -574,7 +608,7 @@ function renderCard(app){
   small.textContent = app.appliedDate ? `Applied: ${app.appliedDate}` : "Applied: —";
 
   const statusSel = document.createElement("select");
-  for (const st of STATUSES){
+  for (const st of STATUSES) {
     const opt = document.createElement("option");
     opt.value = st.key;
     opt.textContent = st.label;
@@ -592,7 +626,7 @@ function renderCard(app){
   card.appendChild(top);
   card.appendChild(badges);
 
-  if (app.notes){
+  if (app.notes) {
     const p = document.createElement("p");
     p.className = "card-sub";
     p.style.marginTop = "10px";
@@ -604,14 +638,14 @@ function renderCard(app){
   return card;
 }
 
-function truncate(s, n){
+function truncate(s, n) {
   const str = String(s || "").trim();
   if (str.length <= n) return str;
-  return str.slice(0, n-1) + "…";
+  return str.slice(0, n - 1) + "…";
 }
 
 // --------- CRUD ----------
-function openModalForAdd(){
+function openModalForAdd() {
   document.getElementById("modalTitle").textContent = "Add application";
   appIdEl.value = "";
   companyEl.value = "";
@@ -625,8 +659,8 @@ function openModalForAdd(){
   openModal();
 }
 
-function openModalForEdit(id){
-  const app = apps.find(a => a.id === id);
+function openModalForEdit(id) {
+  const app = apps.find((a) => a.id === id);
   if (!app) return;
 
   document.getElementById("modalTitle").textContent = "Edit application";
@@ -642,7 +676,7 @@ function openModalForEdit(id){
   openModal();
 }
 
-function upsertFromForm(){
+function upsertFromForm() {
   const id = appIdEl.value || uid();
   const company = companyEl.value.trim();
   const role = roleEl.value.trim();
@@ -650,18 +684,19 @@ function upsertFromForm(){
   const appliedDate = appliedDateEl.value || "";
   const link = linkEl.value.trim();
   const followUpDaysRaw = followUpDaysEl.value.trim();
-  const followUpDays = followUpDaysRaw === "" ? 0 : Math.max(0, Math.min(365, Number(followUpDaysRaw)));
+  const followUpDays =
+    followUpDaysRaw === "" ? 0 : Math.max(0, Math.min(365, Number(followUpDaysRaw)));
   const contact = contactEl.value.trim();
   const notes = notesEl.value.trim();
 
-  if (!company || !role){
+  if (!company || !role) {
     alert("Please fill Company and Role.");
     return null;
   }
 
-  const cleanLink = link ? (safeURL(link) || "") : "";
+  const cleanLink = link ? safeURL(link) || "" : "";
 
-  const existingIndex = apps.findIndex(a => a.id === id);
+  const existingIndex = apps.findIndex((a) => a.id === id);
   const base = existingIndex >= 0 ? apps[existingIndex] : null;
 
   const record = {
@@ -686,8 +721,8 @@ function upsertFromForm(){
   return record;
 }
 
-function moveToStatus(id, status){
-  const i = apps.findIndex(a => a.id === id);
+function moveToStatus(id, status) {
+  const i = apps.findIndex((a) => a.id === id);
   if (i < 0) return;
   apps[i] = { ...apps[i], status, updatedAt: nowISO() };
   saveApps();
@@ -695,7 +730,7 @@ function moveToStatus(id, status){
 }
 
 // --------- Import/Export ----------
-function download(filename, content, mime){
+function download(filename, content, mime) {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -707,47 +742,66 @@ function download(filename, content, mime){
   URL.revokeObjectURL(url);
 }
 
-function exportJSON(){
+function exportJSON() {
   const payload = { version: 1, exportedAt: nowISO(), items: apps };
-  download(`job-tracker-export-${todayYMD()}.json`, JSON.stringify(payload, null, 2), "application/json");
+  download(
+    `job-tracker-export-${todayYMD()}.json`,
+    JSON.stringify(payload, null, 2),
+    "application/json"
+  );
 }
 
-function csvEscape(v){
+function csvEscape(v) {
   const s = String(v ?? "");
-  if (/[",\n]/.test(s)) return `"${s.replace(/"/g,'""')}"`;
+  if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
 
-function exportCSV(){
-  const headers = ["company","role","status","appliedDate","followUpDays","contact","link","notes","createdAt","updatedAt"];
+function exportCSV() {
+  const headers = [
+    "company",
+    "role",
+    "status",
+    "appliedDate",
+    "followUpDays",
+    "contact",
+    "link",
+    "notes",
+    "createdAt",
+    "updatedAt",
+  ];
   const rows = [headers.join(",")];
 
-  for (const a of apps){
-    rows.push(headers.map(h => csvEscape(a[h])).join(","));
+  for (const a of apps) {
+    rows.push(headers.map((h) => csvEscape(a[h])).join(","));
   }
 
   download(`job-tracker-export-${todayYMD()}.csv`, rows.join("\n"), "text/csv");
 }
 
-async function importJSONFile(file){
+async function importJSONFile(file) {
   const text = await file.text();
   let parsed;
-  try { parsed = JSON.parse(text); }
-  catch { alert("Invalid JSON file."); return; }
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    alert("Invalid JSON file.");
+    return;
+  }
 
   const incoming = Array.isArray(parsed) ? parsed : parsed.items;
-  if (!Array.isArray(incoming)){
+  if (!Array.isArray(incoming)) {
     alert("JSON format not recognized. Expected an array or { items: [...] }.");
     return;
   }
 
   const normalized = incoming
     .filter(Boolean)
-    .map(it => ({
-      id: it.id || uid(),
+    .map((it) => ({
+      id: it.id || "",
       company: String(it.company || "").trim(),
       role: String(it.role || "").trim(),
-      status: STATUSES.some(s => s.key === it.status) ? it.status : "applied",
+      status: STATUSES.some((s) => s.key === it.status) ? it.status : "applied",
       appliedDate: String(it.appliedDate || "").trim(),
       link: safeURL(String(it.link || "").trim()) || "",
       followUpDays: Number(it.followUpDays || 0) || 0,
@@ -756,20 +810,28 @@ async function importJSONFile(file){
       createdAt: it.createdAt || nowISO(),
       updatedAt: it.updatedAt || nowISO(),
     }))
-    .filter(it => it.company && it.role);
+    .map((it) => ({ ...it, id: it.id || uid() }))
+    .filter((it) => it.company && it.role);
 
-  if (!normalized.length){
+  if (!normalized.length) {
     alert("No valid items found in import.");
     return;
   }
 
   const doReplace = confirm("Replace your current data with this import?\n\nOK = Replace\nCancel = Merge");
-  if (doReplace){
+  if (doReplace) {
     apps = normalized;
-  }else{
-    const map = new Map(apps.map(a => [a.id, a]));
-    for (const n of normalized) map.set(n.id, n);
-    apps = Array.from(map.values()).sort((a,b) => String(b.updatedAt||"").localeCompare(String(a.updatedAt||"")));
+  } else {
+    // Avoid duplicates if imported items don't have stable ids (fallback key)
+    const keyOf = (x) =>
+      (x.id || `${x.company}__${x.role}__${x.appliedDate || ""}`).toLowerCase();
+
+    const map = new Map(apps.map((a) => [keyOf(a), a]));
+    for (const n of normalized) map.set(keyOf(n), n);
+
+    apps = Array.from(map.values()).sort((a, b) =>
+      String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
+    );
   }
 
   saveApps();
@@ -778,13 +840,13 @@ async function importJSONFile(file){
 }
 
 // --------- Theme ----------
-function initTheme(){
+function initTheme() {
   const saved = localStorage.getItem(THEME_KEY);
   const theme = saved || "light"; // white UI default
   document.documentElement.setAttribute("data-theme", theme);
 }
 
-function toggleTheme(){
+function toggleTheme() {
   const current = document.documentElement.getAttribute("data-theme") || "light";
   const next = current === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
@@ -792,33 +854,38 @@ function toggleTheme(){
 }
 
 // --------- Modal (FIXED) ----------
-function setModalOpen(isOpen){
+function setModalOpen(isOpen) {
   if (!modalBackdropEl) return;
 
-  if (isOpen){
+  isModalShown = isOpen;
+
+  if (isOpen) {
+    lastFocusEl = document.activeElement;
     modalBackdropEl.hidden = false;
     modalBackdropEl.style.display = "grid";
     document.body.style.overflow = "hidden";
-  }else{
+  } else {
     modalBackdropEl.hidden = true;
     modalBackdropEl.style.display = "none";
     document.body.style.overflow = "";
+    setTimeout(() => lastFocusEl?.focus?.(), 0);
   }
 }
 
-function openModal(){
+function openModal() {
   setModalOpen(true);
   setTimeout(() => companyEl?.focus(), 0);
 }
 
-function closeModal(){
+function closeModal() {
   setModalOpen(false);
 }
 
 // --------- UI wiring ----------
-function hydrateSelects(){
+function hydrateSelects() {
+  // Prevent duplicates if hydrateSelects is ever called again
   statusEl.innerHTML = "";
-  for (const st of STATUSES){
+  for (const st of STATUSES) {
     const opt = document.createElement("option");
     opt.value = st.key;
     opt.textContent = st.label;
@@ -826,7 +893,12 @@ function hydrateSelects(){
   }
   statusEl.value = "applied";
 
-  for (const st of STATUSES){
+  // Keep existing "All" option, clear any previously appended statuses
+  const keepAll = statusFilterEl.querySelector('option[value="all"]');
+  statusFilterEl.innerHTML = "";
+  if (keepAll) statusFilterEl.appendChild(keepAll);
+
+  for (const st of STATUSES) {
     const opt = document.createElement("option");
     opt.value = st.key;
     opt.textContent = st.label;
@@ -834,7 +906,7 @@ function hydrateSelects(){
   }
 }
 
-function wireEvents(){
+function wireEvents() {
   qEl.addEventListener("input", render);
   statusFilterEl.addEventListener("change", render);
   sortByEl.addEventListener("change", render);
@@ -844,15 +916,21 @@ function wireEvents(){
 
   openAddEl.addEventListener("click", openModalForAdd);
 
-  closeModalEl.addEventListener("click", (e) => { e.preventDefault(); closeModal(); });
-  cancelBtnEl.addEventListener("click", (e) => { e.preventDefault(); closeModal(); });
+  closeModalEl.addEventListener("click", (e) => {
+    e.preventDefault();
+    closeModal();
+  });
+  cancelBtnEl.addEventListener("click", (e) => {
+    e.preventDefault();
+    closeModal();
+  });
 
   modalBackdropEl.addEventListener("click", (e) => {
     if (e.target === modalBackdropEl) closeModal();
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && modalBackdropEl.style.display !== "none") closeModal();
+    if (e.key === "Escape" && isModalShown) closeModal();
   });
 
   formEl.addEventListener("submit", (e) => {
@@ -872,7 +950,9 @@ function wireEvents(){
   });
 
   clearAllEl.addEventListener("click", () => {
-    const ok = confirm("Clear all saved applications from this browser?\n\nTip: Export first if you want a backup.");
+    const ok = confirm(
+      "Clear all saved applications from this browser?\n\nTip: Export first if you want a backup."
+    );
     if (!ok) return;
 
     apps = [];
