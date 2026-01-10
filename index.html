@@ -5,10 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Job Application Tracker (Offline)</title>
   <meta name="description" content="Offline-first job application tracker built with Vanilla JS. Pipeline board, reminders, export/import." />
+
+  <!-- Optional (PWA-ready). Only useful if you add these files. -->
+  <meta name="theme-color" content="#22c695" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+
   <link rel="stylesheet" href="./styles.css" />
 </head>
+
 <body>
-  <header class="topbar">
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <noscript>
+    <div class="noscript">
+      This app needs JavaScript enabled to work. Your data will still stay in your browser once enabled.
+    </div>
+  </noscript>
+
+  <header class="topbar" role="banner">
     <div class="brand">
       <div class="logo" aria-hidden="true">JAT</div>
       <div>
@@ -17,36 +31,46 @@
       </div>
     </div>
 
-    <div class="topbar-actions">
+    <div class="topbar-actions" role="group" aria-label="Top actions">
       <button class="btn btn-ghost" id="themeToggle" type="button" aria-label="Toggle theme">
         <span class="icon" aria-hidden="true">◐</span>
         <span class="hide-sm">Theme</span>
       </button>
 
-      <button class="btn" id="openAdd" type="button">
+      <button class="btn" id="openAdd" type="button" aria-haspopup="dialog" aria-controls="modalBackdrop">
         <span class="icon" aria-hidden="true">＋</span>
         Add application
       </button>
     </div>
   </header>
 
-  <main class="container">
+  <!-- Toast / live region for status messages (e.g. "Saved", "Imported", errors) -->
+  <div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>
+
+  <main class="container" id="main" tabindex="-1">
     <section class="controls" aria-label="Controls">
       <div class="control">
         <label for="q">Search</label>
-        <input id="q" type="search" placeholder="Company, role, notes…" autocomplete="off" />
+        <input
+          id="q"
+          type="search"
+          placeholder="Company, role, notes…"
+          autocomplete="off"
+          enterkeyhint="search"
+          aria-controls="board"
+        />
       </div>
 
       <div class="control">
         <label for="statusFilter">Status</label>
-        <select id="statusFilter">
+        <select id="statusFilter" aria-controls="board">
           <option value="all">All</option>
         </select>
       </div>
 
       <div class="control">
         <label for="sortBy">Sort</label>
-        <select id="sortBy">
+        <select id="sortBy" aria-controls="board">
           <option value="updated_desc">Recently updated</option>
           <option value="applied_desc">Applied date (newest)</option>
           <option value="applied_asc">Applied date (oldest)</option>
@@ -56,19 +80,24 @@
 
       <div class="control control-row">
         <div class="chip" id="dueOnlyWrap" title="Show only applications where follow-up is due">
-          <input id="dueOnly" type="checkbox" />
+          <input id="dueOnly" type="checkbox" aria-controls="board" />
           <label for="dueOnly">Follow-up due</label>
         </div>
 
         <div class="spacer"></div>
 
-        <div class="btn-row">
+        <div class="btn-row" role="group" aria-label="Data actions">
           <button class="btn btn-ghost" id="exportJson" type="button">Export JSON</button>
           <button class="btn btn-ghost" id="exportCsv" type="button">Export CSV</button>
 
-          <label class="btn btn-ghost file-btn" for="importFile">
+          <label class="btn btn-ghost file-btn" for="importFile" title="Import a JSON backup">
             Import
-            <input id="importFile" type="file" accept="application/json" hidden />
+            <input
+              id="importFile"
+              type="file"
+              accept=".json,application/json"
+              hidden
+            />
           </label>
 
           <button class="btn btn-danger btn-ghost" id="clearAll" type="button" title="Clears everything stored locally">
@@ -78,7 +107,7 @@
       </div>
     </section>
 
-    <section class="stats" aria-label="Stats">
+    <section class="stats" aria-label="Stats" aria-live="polite">
       <div class="stat">
         <div class="stat-label">Total</div>
         <div class="stat-value" id="statTotal">0</div>
@@ -106,21 +135,31 @@
     </section>
 
     <section class="board-wrap" aria-label="Application board">
-      <div class="board-help">
+      <div class="board-help" id="boardHelp">
         <span class="pill">Tip</span>
         Drag cards between columns (desktop). On mobile, use the status dropdown on a card.
       </div>
 
-      <div class="board" id="board" role="region" aria-label="Pipeline board"></div>
+      <div
+        class="board"
+        id="board"
+        role="region"
+        aria-label="Pipeline board"
+        aria-describedby="boardHelp"
+      ></div>
     </section>
   </main>
 
   <!-- Modal -->
   <div class="modal-backdrop" id="modalBackdrop" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalDesc">
       <div class="modal-head">
         <h2 id="modalTitle">Add application</h2>
         <button class="icon-btn" id="closeModal" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div id="modalDesc" class="sr-only">
+        Fields marked with an asterisk are required.
       </div>
 
       <form id="appForm" class="modal-body">
@@ -129,49 +168,74 @@
         <div class="grid2">
           <div class="control">
             <label for="company">Company <span class="req">*</span></label>
-            <input id="company" type="text" placeholder="e.g., Acme GmbH" required maxlength="120" />
+            <input
+              id="company"
+              name="company"
+              type="text"
+              placeholder="e.g., Acme GmbH"
+              required
+              maxlength="120"
+              autocomplete="organization"
+            />
           </div>
 
           <div class="control">
             <label for="role">Role <span class="req">*</span></label>
-            <input id="role" type="text" placeholder="e.g., Frontend Developer" required maxlength="120" />
+            <input
+              id="role"
+              name="role"
+              type="text"
+              placeholder="e.g., Frontend Developer"
+              required
+              maxlength="120"
+              autocomplete="off"
+            />
           </div>
         </div>
 
         <div class="grid2">
           <div class="control">
             <label for="status">Status</label>
-            <select id="status"></select>
+            <select id="status" name="status"></select>
           </div>
 
           <div class="control">
             <label for="appliedDate">Applied date</label>
-            <input id="appliedDate" type="date" />
+            <input id="appliedDate" name="appliedDate" type="date" />
           </div>
         </div>
 
         <div class="control">
           <label for="link">Job link</label>
-          <input id="link" type="url" placeholder="https://…" inputmode="url" />
+          <input id="link" name="link" type="url" placeholder="https://…" inputmode="url" />
           <p class="hint">Optional. Use the posting link or company careers page.</p>
         </div>
 
         <div class="grid2">
           <div class="control">
             <label for="followUpDays">Follow-up in (days)</label>
-            <input id="followUpDays" type="number" min="0" max="365" step="1" placeholder="7" />
+            <input
+              id="followUpDays"
+              name="followUpDays"
+              type="number"
+              min="0"
+              max="365"
+              step="1"
+              placeholder="7"
+              inputmode="numeric"
+            />
             <p class="hint">If set, a “follow-up due” badge appears when the date is reached.</p>
           </div>
 
           <div class="control">
             <label for="contact">Contact</label>
-            <input id="contact" type="text" placeholder="Recruiter name / email (optional)" maxlength="120" />
+            <input id="contact" name="contact" type="text" placeholder="Recruiter name / email (optional)" maxlength="120" />
           </div>
         </div>
 
         <div class="control">
           <label for="notes">Notes</label>
-          <textarea id="notes" rows="5" placeholder="Interview prep, salary range, what to follow up on…" maxlength="2000"></textarea>
+          <textarea id="notes" name="notes" rows="5" placeholder="Interview prep, salary range, what to follow up on…" maxlength="2000"></textarea>
         </div>
 
         <div class="modal-foot">
@@ -186,6 +250,6 @@
     <span class="muted">Data stays in your browser (LocalStorage). Use Export to back up.</span>
   </footer>
 
-  <script src="./app.js"></script>
+  <script src="./app.js" defer></script>
 </body>
 </html>
