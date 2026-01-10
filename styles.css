@@ -50,6 +50,13 @@ a{ color: inherit; }
 .hide-sm{ display: inline; }
 @media (max-width: 760px){ .hide-sm{ display:none; } }
 
+/* Better keyboard focus (accessibility) */
+:focus{ outline: none; }
+:focus-visible{
+  outline: 3px solid rgba(79,70,229,.35);
+  outline-offset: 2px;
+}
+
 /* Topbar */
 .topbar{
   position: sticky;
@@ -62,11 +69,13 @@ a{ color: inherit; }
   padding: 14px 18px;
   border-bottom: 1px solid var(--border);
   background: var(--panel);
+  box-shadow: 0 8px 24px rgba(15,23,42,.06);
 }
 
 [data-theme="dark"] .topbar{
   backdrop-filter: blur(14px);
   background: linear-gradient(to bottom, rgba(0,0,0,.22), rgba(0,0,0,.08));
+  box-shadow: 0 10px 30px rgba(0,0,0,.35);
 }
 
 .brand{
@@ -140,7 +149,7 @@ a{ color: inherit; }
   padding: 10px 12px;
   border-radius: 14px;
   border: 1px solid var(--border);
-  background: #fff;
+  background: var(--panel); /* theme-safe */
   color: var(--text);
   outline: none;
 }
@@ -161,6 +170,17 @@ a{ color: inherit; }
   margin: 0;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* Enhanced focus for form controls + buttons */
+.icon-btn:focus-visible,
+.btn:focus-visible,
+.control input:focus-visible,
+.control select:focus-visible,
+.control textarea:focus-visible,
+.card select:focus-visible{
+  box-shadow: 0 0 0 4px rgba(79,70,229,.14);
+  border-color: rgba(79,70,229,.45);
 }
 
 .control-row{
@@ -348,15 +368,18 @@ a{ color: inherit; }
   outline: 2px dashed rgba(79,70,229,.55);
   outline-offset: -6px;
 }
+.column.dragover .dropzone{
+  background: rgba(79,70,229,.04);
+  border-radius: 14px;
+}
 
 /* Cards */
 .card{
   --status: rgba(15,23,42,.12);
   border: 1px solid var(--border);
-  background: #fff;
+  background: var(--panel); /* theme-safe */
   border-radius: 16px;
   padding: 10px;
-  cursor: grab;
   transition: transform .08s ease, border-color .12s ease, box-shadow .12s ease;
   box-shadow: 0 10px 22px rgba(15,23,42,.06);
   border-left: 4px solid var(--status);
@@ -367,18 +390,26 @@ a{ color: inherit; }
   box-shadow: none;
 }
 
+.card[draggable="true"]{
+  user-select: none;
+}
+
 .card[data-status="applied"]{ --status: rgba(37,99,235,.75); }
 .card[data-status="interview"]{ --status: rgba(79,70,229,.75); }
 .card[data-status="offer"]{ --status: rgba(22,163,74,.75); }
 .card[data-status="rejected"]{ --status: rgba(220,38,38,.75); }
 .card[data-status="archived"]{ --status: rgba(100,116,139,.75); }
 
+@media (hover:hover){
+  .card{ cursor: grab; }
+  .card:active{ cursor: grabbing; }
+}
+
 .card:hover{
   transform: translateY(-1px);
   border-color: rgba(79,70,229,.20);
   box-shadow: 0 14px 30px rgba(15,23,42,.10);
 }
-.card:active{ cursor: grabbing; transform: translateY(0px); }
 
 .card-top{
   display: flex;
